@@ -6,11 +6,6 @@ import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
 import { TavilySearch } from "@langchain/tavily";
 
-// Tavily search tool
-const internetSearchTool = new TavilySearch({
-  maxResults: 3,
-});
-
 // Schema for the analysis result
 export const IdeaAnalysisSchema = z.object({
   title: z.string().describe("The title of the identified problem"),
@@ -21,20 +16,45 @@ export const IdeaAnalysisSchema = z.object({
 
 export type IdeaAnalysis = z.infer<typeof IdeaAnalysisSchema>;
 
-// Initialize models
-const agentModel = new ChatGoogleGenerativeAI({
-  model: "gemini-2.0-flash-exp",
-  temperature: 0.7,
-  apiKey: process.env.GOOGLE_API_KEY,
-});
+// Everything below is constructed lazily (on first use) rather than at
+// module scope. ChatGoogleGenerativeAI and TavilySearch both throw
+// synchronously if their API keys are unset, which would crash `next build`
+// (it imports every route module to collect page data) when no real
+// GOOGLE_API_KEY / TAVILY_API_KEY is available, e.g. in CI or a fresh clone.
+let _internetSearchTool: TavilySearch | null = null;
+function getInternetSearchTool(): TavilySearch {
+  if (!_internetSearchTool) {
+    _internetSearchTool = new TavilySearch({ maxResults: 3 });
+  }
+  return _internetSearchTool;
+}
 
-// Create the react agent with tools
-const ideaAgentHandler = createReactAgent({
-  llm: agentModel,
-  tools: [internetSearchTool],
-});
+let _agentModel: ChatGoogleGenerativeAI | null = null;
+function getAgentModel(): ChatGoogleGenerativeAI {
+  if (!_agentModel) {
+    _agentModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.0-flash-exp",
+      temperature: 0.7,
+      apiKey: process.env.GOOGLE_API_KEY,
+    });
+  }
+  return _agentModel;
+}
 
-const structuredOutputModel = agentModel.withStructuredOutput(IdeaAnalysisSchema);
+let _ideaAgentHandler: ReturnType<typeof createReactAgent> | null = null;
+function getIdeaAgentHandler() {
+  if (!_ideaAgentHandler) {
+    _ideaAgentHandler = createReactAgent({
+      llm: getAgentModel(),
+      tools: [getInternetSearchTool()],
+    });
+  }
+  return _ideaAgentHandler;
+}
+
+function getStructuredOutputModel() {
+  return getAgentModel().withStructuredOutput(IdeaAnalysisSchema);
+}
 
 // State annotation for LangGraph
 const StateAnnotation = Annotation.Root({
@@ -48,7 +68,7 @@ const StateAnnotation = Annotation.Root({
 async function researchProblem(state: typeof StateAnnotation.State) {
   console.log("1. Starting research phase for query:", state.userQuery);
 
-  const result = await ideaAgentHandler.invoke({
+  const result = await getIdeaAgentHandler().invoke({
     messages: [
       new SystemMessage(`
         You are an expert problem analyzer and solution architect with access to internet search via the tavily_search tool.
@@ -126,7 +146,7 @@ async function analyzeAndStructure(state: typeof StateAnnotation.State) {
   console.log("3. Starting analysis and structuring phase");
 
   try {
-    const analysis = await structuredOutputModel.invoke([
+    const analysis = await getStructuredOutputModel().invoke([
       {
         role: "system",
         content: `

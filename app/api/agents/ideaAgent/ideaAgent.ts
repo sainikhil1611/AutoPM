@@ -3,7 +3,7 @@ import { StateGraph, Annotation } from "@langchain/langgraph";
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
-import { internetSearchTool } from "./tools/internetSearch";
+import { getInternetSearchTool } from "./tools/internetSearch";
 
 export const IdeaAnalysisSchema = z.object({
   title: z.string().describe("The title of the identified problem"),
@@ -14,18 +14,36 @@ export const IdeaAnalysisSchema = z.object({
 
 export type IdeaAnalysis = z.infer<typeof IdeaAnalysisSchema>;
 
-const agentModel = new ChatGoogleGenerativeAI({
-  model: "gemini-2.5-pro",
-  temperature: 0.7,
-});
+// The model/agent/workflow below are constructed lazily (on first use) rather
+// than at module scope. ChatGoogleGenerativeAI and TavilySearch both throw
+// synchronously if their API keys are unset, which would crash `next build`
+// (it imports every route module to collect page data) when no real
+// GOOGLE_API_KEY / TAVILY_API_KEY is available, e.g. in CI or a fresh clone.
+let _agentModel: ChatGoogleGenerativeAI | null = null;
+function getAgentModel(): ChatGoogleGenerativeAI {
+  if (!_agentModel) {
+    _agentModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.5-pro",
+      temperature: 0.7,
+    });
+  }
+  return _agentModel;
+}
 
-// Create the react agent with tools
-const ideaAgentHandler = createReactAgent({
-  llm: agentModel,
-  tools: [internetSearchTool],
-});
+let _ideaAgentHandler: ReturnType<typeof createReactAgent> | null = null;
+function getIdeaAgentHandler() {
+  if (!_ideaAgentHandler) {
+    _ideaAgentHandler = createReactAgent({
+      llm: getAgentModel(),
+      tools: [getInternetSearchTool()],
+    });
+  }
+  return _ideaAgentHandler;
+}
 
-const structuredOutputModel = agentModel.withStructuredOutput(IdeaAnalysisSchema);
+function getStructuredOutputModel() {
+  return getAgentModel().withStructuredOutput(IdeaAnalysisSchema);
+}
 
 const StateAnnotation = Annotation.Root({
   userQuery: Annotation<string>,
@@ -38,7 +56,7 @@ const StateAnnotation = Annotation.Root({
 async function researchProblem(state: typeof StateAnnotation.State) {
   console.log("1. Starting research phase for query:", state.userQuery);
 
-  const result = await ideaAgentHandler.invoke({
+  const result = await getIdeaAgentHandler().invoke({
     messages: [
       new SystemMessage(`
         You are an expert problem analyzer and solution architect with access to Tavily search.
@@ -100,7 +118,7 @@ async function analyzeAndStructure(state: typeof StateAnnotation.State) {
   console.log("3. Starting analysis and structuring phase");
 
   try {
-    const analysis = await structuredOutputModel.invoke([
+    const analysis = await getStructuredOutputModel().invoke([
       {
         role: "system",
         content: `
