@@ -187,37 +187,6 @@ Return your response in JSON format:
 } as const;
 
 // ============================================================================
-// Validation
-// ============================================================================
-
-export function validateConfig(): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-  
-  if (!GENAI_CONFIG.apiKey) {
-    errors.push('GOOGLE_API_KEY is required but not set');
-  }
-  
-  if (!REDDIT_CONFIG.clientId || !REDDIT_CONFIG.clientSecret) {
-    errors.push('REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET are required but not set');
-  }
-  
-  if (!WEB_SEARCH_CONFIG.tavilyApiKey && !WEB_SEARCH_CONFIG.serperApiKey) {
-    errors.push('Either TAVILY_API_KEY or SERPER_API_KEY is required but neither is set');
-  }
-  
-  // Validate source weights sum to 1.0
-  const weightSum = Object.values(SOURCE_WEIGHTS).reduce((sum, w) => sum + w, 0);
-  if (Math.abs(weightSum - 1.0) > 0.001) {
-    errors.push(`Source weights must sum to 1.0, but sum to ${weightSum}`);
-  }
-  
-  return {
-    valid: errors.length === 0,
-    errors,
-  };
-}
-
-// ============================================================================
 // Helper Functions
 // ============================================================================
 
@@ -226,9 +195,5 @@ export function getWebSearchProvider(): 'tavily' | 'serper' {
     return 'serper';
   }
   return 'tavily';
-}
-
-export function isConfigValid(): boolean {
-  return validateConfig().valid;
 }
 
