@@ -1,10 +1,12 @@
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/HackUTD25';
-
-if (!MONGODB_URI) {
-  throw new Error('Please define the MONGODB_URI environment variable');
-}
+// MONGODB_URI is validated lazily (inside connectDB, not at module scope).
+// This module is imported by ~14 route handlers, and Next.js imports every
+// route module during `next build` to collect page data; a module-scope
+// throw here would fail the build whenever MONGODB_URI isn't set (e.g. CI,
+// a fresh clone, or the Docker build stage). The connection is only ever
+// attempted at request time, so validating at request time is both correct
+// and keeps the build green without requiring a live database.
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
@@ -21,6 +23,15 @@ async function connectDB() {
   if (cached.conn) {
     return cached.conn;
   }
+
+  const MONGODB_URI = process.env.MONGODB_URI;
+  if (!MONGODB_URI) {
+    throw new Error(
+      'Missing required environment variable: MONGODB_URI\n' +
+        'Copy .env.example to .env and fill in the values.'
+    );
+  }
+
   if (!cached.promise) {
     const opts = {
       bufferCommands: false,
