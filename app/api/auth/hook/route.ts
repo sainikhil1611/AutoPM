@@ -5,9 +5,33 @@ import UserService from '@/lib/userService';
  * Auth0 Post-Login Action Hook
  * This endpoint is called after successful Auth0 login
  * It syncs the user to MongoDB if they don't exist
+ *
+ * Authentication: this endpoint has no session to check (it's called
+ * server-to-server by an Auth0 Action, not by a logged-in browser), so it
+ * is instead gated by a shared secret. Configure the same value as
+ * AUTH0_HOOK_SECRET here and in the Auth0 Action's secret store, and send
+ * it on every call as the `x-auth0-hook-secret` header. Without a secret
+ * configured, or with the wrong secret, every request is rejected.
  */
 export async function POST(request: NextRequest) {
   try {
+    const expectedSecret = process.env.AUTH0_HOOK_SECRET;
+    if (!expectedSecret) {
+      console.error('AUTH0_HOOK_SECRET is not configured; rejecting auth hook request');
+      return NextResponse.json(
+        { error: 'Server misconfiguration' },
+        { status: 500 }
+      );
+    }
+
+    const providedSecret = request.headers.get('x-auth0-hook-secret');
+    if (providedSecret !== expectedSecret) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
     const { user } = body;
 
