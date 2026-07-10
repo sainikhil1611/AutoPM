@@ -13,20 +13,67 @@ LangGraph/LangChain agents on top of Google Gemini:
 * **Jira Agent** — creates tickets (descriptions, AC, labels, assignees) based on RICE.
 
 Plus a context-aware AI assistant that knows your project history and a market research
-panel (competitors, activity signals, trends).
+panel (competitors, activity signals, trends). Tech stack: LangGraph, LangChain, Google
+Gemini, Tavily/Serper search, Next.js 16 (App Router), React 19/TypeScript, Tailwind,
+MongoDB/Mongoose, Auth0, Gmail API, Jira Cloud API, Reddit API, Zod.
 
-## Tech stack
+## Quick start (devcontainer — recommended)
 
-LangGraph, LangChain, Google Gemini, Tavily/Serper search, Next.js 16 (App Router),
-React 19/TypeScript, Tailwind, MongoDB/Mongoose, Auth0, Gmail API, Jira Cloud API,
-Reddit API, Zod.
+1. Prereqs: [Docker](https://docs.docker.com/get-docker/), [VS Code](https://code.visualstudio.com/) + the "Dev Containers" extension.
+2. Open this folder in VS Code → "Reopen in Container" when prompted. The devcontainer
+   (`.devcontainer/devcontainer.json`) uses Docker Compose (`docker-compose.yml` plus a
+   devcontainer-only `docker-compose.extend.yml`) to give you a shell with the full
+   source tree bind-mounted and devDependencies installed, and starts a bundled
+   `mongo:7.0` service alongside the app.
+3. `cp .env.example .env` and fill in values (see table below).
+4. Run:
+   ```bash
+   npx @devcontainers/cli up --workspace-folder .
+   npx @devcontainers/cli exec --workspace-folder . npm run build
+   ```
+   → open http://localhost:3000
 
-## Prerequisites
+## Manual setup (no devcontainer)
 
-* Node.js 22.x and npm (for local, non-Docker development)
-* Docker + Docker Compose (for the containerized setup)
-* A MongoDB instance (bundled via `mongo:7.0` in `docker-compose.yml`, or your own)
-* API credentials for the services you want to exercise — see the table below
+### Local (no Docker)
+
+```bash
+npm install --legacy-peer-deps
+cp .env.example .env   # fill in values, pointing MONGODB_URI at your own Mongo
+npm run dev
+```
+
+`--legacy-peer-deps` is required: `@langchain/community` declares a non-optional
+peer dependency on `@browserbasehq/stagehand`, which pins `dotenv ^16.x`; this
+app's own direct `dotenv` dependency is `^17.x`. This is an upstream
+`langchainjs-community` packaging issue, not a problem with this app's own
+dependency graph.
+
+### Docker Compose (app + Mongo, no VS Code)
+
+```bash
+cp .env.example .env   # fill in values; MONGODB_URI can stay as the mongo:// default
+docker compose up --build
+```
+
+This builds the app image (multi-stage: `npm ci` + `next build` in a `build` stage,
+then a minimal runtime stage that copies only the Next.js `standalone` output and
+runs `node server.js`) and starts it alongside a pinned `mongo:7.0` container with a
+named volume for data. The app is reachable at `http://localhost:3000`.
+
+The two agent-tool modules that construct LLM/search clients at import time
+(`app/api/agents/search/tools.ts`, `app/api/agents/ideaAgent/*`) mean `next build`
+needs *some* value for `GOOGLE_API_KEY`/`TAVILY_API_KEY` to succeed even though the
+build doesn't call those APIs. The Dockerfile supplies build-only placeholder
+values via `ARG` (not `ENV`), so they never persist into the final image — real
+values are always supplied at `docker run`/`docker compose up` time via `.env`.
+
+### Project scripts
+
+* `npm run dev` — Next.js dev server
+* `npm run build` — production build (`output: standalone`)
+* `npm start` — serve a production build
+* `npm run lint` — ESLint
 
 ## Environment variables
 
@@ -35,7 +82,7 @@ commit real secrets. On startup (`instrumentation.ts`), the app validates the
 **required** variables and exits with a clear error listing exactly what's missing
 if any are unset — it does not fail silently or deep inside a request handler.
 
-| Variable | Required | Used by | Notes |
+| Variable | Required | Purpose | Where to get it |
 |---|---|---|---|
 | `MONGODB_URI` | Yes | `lib/mongodb.ts` | In the devcontainer/compose setup this points at the bundled `mongo` service (`mongodb://mongo:27017/autopm`). |
 | `GOOGLE_API_KEY` | Yes | Nearly every LangChain/LangGraph agent | Get one at https://aistudio.google.com/app/apikey |
@@ -57,80 +104,34 @@ The eight vars marked **Required** are hard-gated at startup; the app will not s
 any request without them. The rest gate individual integrations — the app still
 builds and starts without them, but those specific features won't work.
 
-## Running locally (no Docker)
+## Testing
 
-```bash
-npm install --legacy-peer-deps
-cp .env.example .env   # fill in values, pointing MONGODB_URI at your own Mongo
-npm run dev
-```
+There is no automated test suite in this repo (no test runner configured, no
+`test` script in `package.json`). Verification for this pass was limited to:
 
-`--legacy-peer-deps` is required: `@langchain/community` declares a non-optional
-peer dependency on `@browserbasehq/stagehand`, which pins `dotenv ^16.x`; this
-app's own direct `dotenv` dependency is `^17.x`. This is an upstream
-`langchainjs-community` packaging issue, not a problem with this app's own
-dependency graph.
-
-## Running with Docker Compose
-
-```bash
-cp .env.example .env   # fill in values; MONGODB_URI can stay as the mongo:// default
-docker compose up --build
-```
-
-This builds the app image (multi-stage: `npm ci` + `next build` in a `build` stage,
-then a minimal runtime stage that copies only the Next.js `standalone` output and
-runs `node server.js`) and starts it alongside a pinned `mongo:7.0` container with a
-named volume for data. The app is reachable at `http://localhost:3000`.
-
-The two agent-tool modules that construct LLM/search clients at import time
-(`app/api/agents/search/tools.ts`, `app/api/agents/ideaAgent/*`) mean `next build`
-needs *some* value for `GOOGLE_API_KEY`/`TAVILY_API_KEY` to succeed even though the
-build doesn't call those APIs. The Dockerfile supplies build-only placeholder
-values via `ARG` (not `ENV`), so they never persist into the final image — real
-values are always supplied at `docker run`/`docker compose up` time via `.env`.
-
-### What's verifiable this way
-
-With just Docker and Mongo (no real third-party credentials), you can verify:
-
-* The app builds and serves `http://localhost:3000`.
+* `npm run build` (and, in the container, `next build` via the Dockerfile's
+  `build` stage) completing successfully.
 * Startup environment validation: removing any of the 8 required vars from `.env`
   makes the container print a clear "Missing required environment variables: ..."
   message and exit(1) instead of serving traffic.
-* The Auth0 post-login hook contract end-to-end against the real compose Mongo:
-  * `POST /api/auth/hook` with no `x-auth0-hook-secret` header → `401`
-  * ... with the wrong secret → `401`
-  * ... with the correct secret (matching `AUTH0_HOOK_SECRET`) → `200`, and a
-    real user document is written to the `mongo` service.
+* Hook-flow curls against `POST /api/auth/hook` with the real compose Mongo:
+  * No `x-auth0-hook-secret` header → `401`
+  * Wrong secret → `401`
+  * Correct secret (matching `AUTH0_HOOK_SECRET`) → `200`, and a real user
+    document is written to the `mongo` service.
 
-### What's NOT verifiable without real credentials
+## Deployment
+
+Build the production image: `docker build -t autopm .`
+Run it: `docker run --env-file .env -p 3000:3000 autopm`
+This container runs on any host (Fly.io, Render, a VPS with Docker) — see
+[DEPLOYMENT.md](../DEPLOYMENT.md) in the Projects root for the full walkthrough.
+
+## Known limitations
 
 Auth0 login itself, Gemini-powered agent runs, Gmail sending, Jira ticket
 creation, Google Drive, and Reddit research all require live third-party
 credentials/OAuth apps and were **not** exercised end-to-end in this pass — only
-code-level review plus the build/startup checks above. If you configure real
+code-level review plus the build/startup/hook checks above. If you configure real
 values for the optional vars, those integrations should work, but that has not
 been independently verified here.
-
-## Running in a devcontainer
-
-`.devcontainer/devcontainer.json` uses Docker Compose (`docker-compose.yml` plus a
-devcontainer-only `docker-compose.extend.yml`) so VS Code / the `devcontainer` CLI
-gets a shell with the full source tree bind-mounted and devDependencies installed
-— unlike the production image, which intentionally ships only the standalone
-runtime output. `docker-compose.extend.yml` is deliberately not named
-`docker-compose.override.yml`, so it is only loaded through `devcontainer.json` and
-never silently affects a plain `docker compose up`.
-
-```bash
-npx @devcontainers/cli up --workspace-folder .
-npx @devcontainers/cli exec --workspace-folder . npm run build
-```
-
-## Project scripts
-
-* `npm run dev` — Next.js dev server
-* `npm run build` — production build (`output: standalone`)
-* `npm start` — serve a production build
-* `npm run lint` — ESLint
