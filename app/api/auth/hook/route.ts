@@ -1,5 +1,20 @@
+import { createHash, timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import UserService from '@/lib/userService';
+
+/**
+ * Constant-time string comparison. Hashing both sides first guarantees
+ * equal-length buffers (timingSafeEqual throws on length mismatch, which
+ * would otherwise leak length via a thrown-vs-not-thrown timing signal),
+ * then timingSafeEqual compares them without early-exiting on the first
+ * differing byte — preventing a byte-by-byte timing side channel on the
+ * secret comparison below.
+ */
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const hashedA = createHash('sha256').update(a).digest();
+  const hashedB = createHash('sha256').update(b).digest();
+  return timingSafeEqual(hashedA, hashedB);
+}
 
 /**
  * Auth0 Post-Login Action Hook
@@ -25,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
 
     const providedSecret = request.headers.get('x-auth0-hook-secret');
-    if (providedSecret !== expectedSecret) {
+    if (!providedSecret || !timingSafeStringEqual(providedSecret, expectedSecret)) {
       return NextResponse.json(
         { error: 'Unauthorized' },
         { status: 401 }
