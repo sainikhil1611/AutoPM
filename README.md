@@ -1,55 +1,136 @@
 # AutoPM — AI-Powered Product Management Copilot
 
-## Inspiration
+AutoPM runs an end-to-end PM workflow inside a "Space" (one project), powered by
+LangGraph/LangChain agents on top of Google Gemini:
 
-PMs juggle ideation, user stories, prioritization, OKR alignment, wireframes, emails, and Jira—all under time pressure. We built AutoPM to offload the busywork to specialized AI agents so PMs can focus on strategy and decisions. 
+* **Idea Generation** — researches your problem, proposes multiple data-backed solutions, with sources.
+* **Story Agent** — expands your chosen solution into user stories, acceptance criteria, and tech notes.
+* **Market Research** — web search for customer feedback, industry trends, and competitor analysis.
+* **Email Agent** — drafts stakeholder updates and sends via Gmail with delivery tracking.
+* **RICE Agent** — breaks work into features and prioritizes with sortable RICE scoring.
+* **OKR Alignment** — analyzes uploaded OKRs (PDF) and maps proposed work to org goals.
+* **Wireframe Agent** — generates interactive HTML/CSS mockups with multi-page navigation.
+* **Jira Agent** — creates tickets (descriptions, AC, labels, assignees) based on RICE.
 
-## What it does
+Plus a context-aware AI assistant that knows your project history and a market research
+panel (competitors, activity signals, trends).
 
-AutoPM runs an end-to-end PM workflow inside a “Space” (one project), powered by LangGraph agents:
+## Tech stack
 
-* **Idea Generation**: Researches your problem, proposes multiple data-backed solutions, with sources.
-* **Story Agent**: Expands your chosen solution into user stories, acceptance criteria, and tech notes.
-* **Market Research**: Conducts a web search for customer feedback, industry trends and competitor analysis.
-* **Email Agent**: Drafts stakeholder updates and sends via Gmail with delivery tracking.
-* **RICE Agent**: Breaks work into features and prioritizes with sortable RICE scoring.
-* **OKR Alignment**: Analyzes your uploaded OKRs (PDF) and maps proposed work to org goals.
-* **Wireframe Agent**: Generates interactive HTML/CSS mockups with multi-page navigation.
-* **Jira Agent**: Creates tickets (descriptions, AC, labels, assignees) based on RICE.
+LangGraph, LangChain, Google Gemini, Tavily/Serper search, Next.js 16 (App Router),
+React 19/TypeScript, Tailwind, MongoDB/Mongoose, Auth0, Gmail API, Jira Cloud API,
+Reddit API, Zod.
 
-**NOTE: THIS PROJECT USES THE GEMINI API FOR ALL 8 AGENTS!!**
+## Prerequisites
 
-Plus a **context-aware AI assistant** that knows your project history and a **market research panel** (competitors, activity signals, trends) that avoids black-box “sentiment scores”—we extract themes and pain points instead. 
+* Node.js 22.x and npm (for local, non-Docker development)
+* Docker + Docker Compose (for the containerized setup)
+* A MongoDB instance (bundled via `mongo:7.0` in `docker-compose.yml`, or your own)
+* API credentials for the services you want to exercise — see the table below
 
-## How we built it
+## Environment variables
 
-* **AI & Orchestration**: LangGraph + LangChain, Google Gemini 2.0 Flash, Zod-validated structured outputs.
-* **Integrations**: Tavily search, Gmail API, Jira Cloud, PDF ingestion for OKRs. 
-* **Frontend**: Next.js 14, React (TS), Tailwind, custom components.
-* **Backend**: Next.js API routes, Node.js, MongoDB/Mongoose, Auth0.
+Copy `.env.example` to `.env` and fill in real values. `.env` is gitignored; never
+commit real secrets. On startup (`instrumentation.ts`), the app validates the
+**required** variables and exits with a clear error listing exactly what's missing
+if any are unset — it does not fail silently or deep inside a request handler.
 
-## Challenges
+| Variable | Required | Used by | Notes |
+|---|---|---|---|
+| `MONGODB_URI` | Yes | `lib/mongodb.ts` | In the devcontainer/compose setup this points at the bundled `mongo` service (`mongodb://mongo:27017/autopm`). |
+| `GOOGLE_API_KEY` | Yes | Nearly every LangChain/LangGraph agent | Get one at https://aistudio.google.com/app/apikey |
+| `AUTH0_DOMAIN` | Yes | `lib/auth0.ts`, `middleware.ts` | From an Auth0 "Regular Web Application". |
+| `AUTH0_CLIENT_ID` | Yes | same | |
+| `AUTH0_CLIENT_SECRET` | Yes | same | |
+| `AUTH0_SECRET` | Yes | same | Encrypts the session cookie. Generate with `openssl rand -hex 32`. |
+| `APP_BASE_URL` | Yes | Auth0 callback URLs, Jira/Google/Reddit OAuth redirects | e.g. `http://localhost:3000`. |
+| `AUTH0_HOOK_SECRET` | Yes | `app/api/auth/hook/route.ts` | Shared secret required on the `x-auth0-hook-secret` header of every call to `POST /api/auth/hook`. Set the same value here and in the Auth0 Action/Rule that calls this webhook post-login. Generate with `openssl rand -hex 32`. |
+| `GOOGLE_CLIENT_ID` | Optional | Gmail/Google Drive integration authorize flow (`app/api/integrations/google/*`) | |
+| `JIRA_CLIENT_ID` / `JIRA_CLIENT_SECRET` / `JIRA_REDIRECT_URI` | Optional | Jira Cloud OAuth 2.0 (3LO) (`app/api/integrations/jira/*`) | |
+| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_REDIRECT_URI` | Optional | Reddit OAuth + research subgraph (`app/api/integrations/reddit/*`, `lib/research/config.ts`) | |
+| `REDDIT_USER_AGENT` | Optional | same | Defaults to `ProductManagerCopilot/1.0`. |
+| `TAVILY_API_KEY` / `SERPER_API_KEY` | Optional (at least one) | Market research agent web search (`app/api/agents/search/tools.ts`, `app/api/agents/ideaAgent/tools/internetSearch.ts`) | Not required to build or start the app — only to run a search. |
+| `WEB_SEARCH_PROVIDER` | Optional | same | `tavily` (default) or `serper`. |
+| `REQUEST_TIMEOUT_MS` / `MAX_RETRIES` | Optional | Research subgraph HTTP tuning (`lib/research/config.ts`) | Default `30000` / `3`. |
 
-* **Cross-agent state**: Keeping outputs instantly usable by the next agent.
-* **Typed graph design**: Enforcing schema guarantees across nodes.
-* **PDF chunking quality**: Reliable OKR extraction for alignment.
-* **API ergonomics**: OAuth flows, rate limits, and robust retries/batching. 
+The eight vars marked **Required** are hard-gated at startup; the app will not serve
+any request without them. The rest gate individual integrations — the app still
+builds and starts without them, but those specific features won't work.
 
-## Accomplishments
+## Running locally (no Docker)
 
-* Orchestrated **7+ cooperating agents** with consistent, type-safe outputs.
-* Generated **real artifacts** end-to-end: stories, wireframes, emails, and live Jira tickets.
-* Built a **clean, intuitive UI** with smooth progress feedback.
-* Implemented **context-aware research** that leverages prior agent outputs. 
+```bash
+npm install --legacy-peer-deps
+cp .env.example .env   # fill in values, pointing MONGODB_URI at your own Mongo
+npm run dev
+```
 
-## What we learned
+`--legacy-peer-deps` is required: `@langchain/community` declares a non-optional
+peer dependency on `@browserbasehq/stagehand`, which pins `dotenv ^16.x`; this
+app's own direct `dotenv` dependency is `^17.x`. This is an upstream
+`langchainjs-community` packaging issue, not a problem with this app's own
+dependency graph.
 
-* Designing resilient LangGraph workflows and schema-first prompts.
-* Treating “context as a product” massively boosts perceived AI quality.
-* Progressive disclosure and visual feedback reduce cognitive load.
-* Balancing hackathon speed with production-grade error handling. 
+## Running with Docker Compose
 
+```bash
+cp .env.example .env   # fill in values; MONGODB_URI can stay as the mongo:// default
+docker compose up --build
+```
 
-## Tech Stack
+This builds the app image (multi-stage: `npm ci` + `next build` in a `build` stage,
+then a minimal runtime stage that copies only the Next.js `standalone` output and
+runs `node server.js`) and starts it alongside a pinned `mongo:7.0` container with a
+named volume for data. The app is reachable at `http://localhost:3000`.
 
-LangGraph • LangChain • Google Gemini • Tavily •Next.js • React/TypeScript • Tailwind • MongoDB • Auth0 •  Gmail API • Jira Cloud • Zod. 
+The two agent-tool modules that construct LLM/search clients at import time
+(`app/api/agents/search/tools.ts`, `app/api/agents/ideaAgent/*`) mean `next build`
+needs *some* value for `GOOGLE_API_KEY`/`TAVILY_API_KEY` to succeed even though the
+build doesn't call those APIs. The Dockerfile supplies build-only placeholder
+values via `ARG` (not `ENV`), so they never persist into the final image — real
+values are always supplied at `docker run`/`docker compose up` time via `.env`.
+
+### What's verifiable this way
+
+With just Docker and Mongo (no real third-party credentials), you can verify:
+
+* The app builds and serves `http://localhost:3000`.
+* Startup environment validation: removing any of the 8 required vars from `.env`
+  makes the container print a clear "Missing required environment variables: ..."
+  message and exit(1) instead of serving traffic.
+* The Auth0 post-login hook contract end-to-end against the real compose Mongo:
+  * `POST /api/auth/hook` with no `x-auth0-hook-secret` header → `401`
+  * ... with the wrong secret → `401`
+  * ... with the correct secret (matching `AUTH0_HOOK_SECRET`) → `200`, and a
+    real user document is written to the `mongo` service.
+
+### What's NOT verifiable without real credentials
+
+Auth0 login itself, Gemini-powered agent runs, Gmail sending, Jira ticket
+creation, Google Drive, and Reddit research all require live third-party
+credentials/OAuth apps and were **not** exercised end-to-end in this pass — only
+code-level review plus the build/startup checks above. If you configure real
+values for the optional vars, those integrations should work, but that has not
+been independently verified here.
+
+## Running in a devcontainer
+
+`.devcontainer/devcontainer.json` uses Docker Compose (`docker-compose.yml` plus a
+devcontainer-only `docker-compose.extend.yml`) so VS Code / the `devcontainer` CLI
+gets a shell with the full source tree bind-mounted and devDependencies installed
+— unlike the production image, which intentionally ships only the standalone
+runtime output. `docker-compose.extend.yml` is deliberately not named
+`docker-compose.override.yml`, so it is only loaded through `devcontainer.json` and
+never silently affects a plain `docker compose up`.
+
+```bash
+npx @devcontainers/cli up --workspace-folder .
+npx @devcontainers/cli exec --workspace-folder . npm run build
+```
+
+## Project scripts
+
+* `npm run dev` — Next.js dev server
+* `npm run build` — production build (`output: standalone`)
+* `npm start` — serve a production build
+* `npm run lint` — ESLint
